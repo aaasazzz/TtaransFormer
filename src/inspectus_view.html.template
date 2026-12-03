@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TtaransFormer 과제 모델 어텐션</title>
+{{assets}}
+<style>
+body { margin: 0; background: #eef2f6; color: #172b40; font-family: system-ui, sans-serif; }
+main { box-sizing: border-box; max-width: 1100px; padding: 32px 22px; margin: auto; }
+h1 { margin: 0 0 8px; font-size: clamp(1.6rem, 4vw, 2.3rem); }
+p { margin: 0 0 20px; line-height: 1.5; }
+.controls { display: flex; flex-wrap: wrap; gap: 14px 20px; margin-bottom: 16px; }
+label { display: flex; align-items: center; gap: 8px; font-weight: 650; }
+select { padding: 8px; font: inherit; color: inherit; background: white;
+         border: 1px solid #b6c5d6; border-radius: 6px; }
+.layout { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 16px; }
+section { border: 1px solid #d2deea; background: white; border-radius: 10px; padding: 18px; min-width: 0; }
+h2 { margin: 0 0 10px; font-size: 1.12rem; }
+.chart[hidden] { display: none; }
+.chart .attention-visualization { margin: 0; }
+.chart svg.matrix { display: block; width: 100%; max-width: 440px; height: auto; margin: auto; }
+.chart svg .dst_labels text { writing-mode: horizontal-tb !important; text-anchor: middle; }
+.chart svg .label text { font-family: system-ui, sans-serif; font-size: 6px !important; }
+.chart svg .cell { stroke: white; stroke-width: .8px; cursor: pointer; }
+.chart svg .value { pointer-events: none; font: 5.25px system-ui, sans-serif; font-weight: 650; }
+.chart svg .query-outline { fill: none; stroke: #112b47; stroke-width: 1.15; pointer-events: none; }
+#readout { display: grid; gap: 11px; padding-top: 2px; }
+.weight { display: grid; grid-template-columns: 94px 1fr 57px; align-items: center; gap: 8px; font-size: .85rem; }
+.weight strong { text-align: right; font-variant-numeric: tabular-nums; }
+.track { background: #e4ecf5; border-radius: 4px; height: 9px; }
+.fill { height: 100%; border-radius: inherit; background: #2866a2; }
+.note { margin: 12px 0 0; color: #435a70; font-size: .85rem; }
+@media (max-width: 700px) { .layout { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+<h1>따릉이 재고 예측의 시간별 어텐션</h1>
+<p>{{sampling}}</p>
+<div class="controls">
+  <label>모델 <select id="model"><option value="0">ASOS 미포함</option><option value="1">ASOS 포함</option></select></label>
+  <label>헤드 <select id="head"><option value="0">헤드 1</option><option value="1">헤드 2</option></select></label>
+  <label>참조 기준 <select id="query"></select></label>
+</div>
+<div class="layout">
+  <section aria-label="Inspectus 어텐션 히트맵">
+    <h2>시간 구간별 가중치 (%)</h2>
+    {{charts}}
+    <p class="note">행을 누르면 가중치를 볼 수 있습니다. 파란색은 균등 배분(14.29%)보다 높고, 주황색은 낮습니다.</p>
+  </section>
+  <section aria-label="선택한 행의 실제 가중치">
+    <h2 id="row-title"></h2>
+    <p id="row-note" class="note"></p>
+    <div id="readout" aria-live="polite"></div>
+  </section>
+</div>
+</main>
+<script>
+const {matrices, ranges} = {{data}};
+const model = document.querySelector("#model");
+const head = document.querySelector("#head");
+const query = document.querySelector("#query");
+const charts = [...document.querySelectorAll(".chart")];
+const finalIndex = ranges.length;
+const uniform = 100 / ranges.length;
+const spread = Math.max(0.01, ...matrices.flat(Infinity).map(value => Math.abs(value - uniform)));
+
+for (const [index, label] of [...ranges.map(range => range + "시간"), "최종 입력 (−1시간)"].entries()) {
+  query.add(new Option(label, index));
+}
+query.value = finalIndex;
+
+function showSelection() {
+  const index = Number(model.value) * matrices[0].length + Number(head.value);
+  const rowIndex = Number(query.value);
+  for (const [position, chart] of charts.entries()) chart.hidden = index !== position;
+  const outline = charts[index].querySelector(".query-outline");
+  outline.setAttribute("y", rowIndex * 20);
+  const weights = matrices[model.value][head.value][rowIndex];
+  document.querySelector("#row-title").textContent = query.selectedOptions[0].textContent;
+  document.querySelector("#row-note").textContent = rowIndex === finalIndex
+    ? "재고 예측에 쓰이는 마지막 입력의 가중치입니다."
+    : "선택한 24시간 구간의 입력 시점들을 평균한 값입니다.";
+  document.querySelector("#readout").replaceChildren(...weights.map((value, column) => {
+    const item = document.createElement("div");
+    item.className = "weight";
+    const label = document.createElement("span");
+    label.textContent = ranges[column] + "h";
+    const track = document.createElement("div");
+    track.className = "track";
+    const fill = document.createElement("div");
+    fill.className = "fill";
+    fill.style.width = (100 * value / (uniform + spread)).toFixed(2) + "%";
+    track.append(fill);
+    const number = document.createElement("strong");
+    number.textContent = value.toFixed(2) + "%";
+    item.append(label, track, number);
+    return item;
+  }));
+}
+
+for (const [index, chart] of charts.entries()) {
+  const matrix = matrices[Math.floor(index / matrices[0].length)][index % matrices[0].length];
+  const svg = chart.querySelector("svg.matrix");
+  svg.setAttribute("viewBox", "18 27 174 185");
+  svg.querySelector(".dst_labels").setAttribute("transform", "translate(60, 43)");
+  const grid = svg.querySelector(".grid");
+  for (const [i, cell] of [...grid.querySelectorAll(".cell")].entries()) {
+    const row = Math.floor(i / ranges.length);
+    const column = i % ranges.length;
+    const value = matrix[row][column];
+    const scaled = (value - uniform) / spread;
+    cell.style.fill = scaled >= 0 ? "hsl(210 58% " + (97 - 57 * scaled) + "%)"
+                                 : "hsl(23 72% " + (97 + 44 * scaled) + "%)";
+    cell.querySelector("title").textContent = value.toFixed(2) + "%";
+    cell.addEventListener("click", () => {
+      query.value = row;
+      showSelection();
+    });
+    const label = document.createElementNS("http://www.w3.org/2000/svg", "text");
+    label.setAttribute("class", "value");
+    label.setAttribute("x", column * 20 + 10);
+    label.setAttribute("y", row * 20 + 12);
+    label.setAttribute("text-anchor", "middle");
+    label.setAttribute("fill", Math.abs(scaled) > 0.68 ? "#fff" : "#172b40");
+    label.textContent = value.toFixed(2);
+    grid.append(label);
+  }
+  const outline = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+  outline.setAttribute("class", "query-outline");
+  outline.setAttribute("width", ranges.length * 20);
+  outline.setAttribute("height", 20);
+  grid.append(outline);
+}
+
+for (const select of [model, head, query]) select.addEventListener("change", showSelection);
+showSelection();
+</script>
+</body>
+</html>
